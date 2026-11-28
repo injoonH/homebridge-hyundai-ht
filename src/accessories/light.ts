@@ -43,7 +43,7 @@ export class LightAccessory {
     this.service.getCharacteristic(this.platform.Characteristic.On).onSet(this.setOn.bind(this))
 
     setInterval(async () => {
-      const isOn = await this.isLightTurnedOn()
+      const isOn = await this.isLightTurnedOn().catch((e: Error) => Err<boolean, Error>(e))
       if (isOn.isErr()) {
         this.platform.log.error(isOn.unwrapErr().message)
         return
