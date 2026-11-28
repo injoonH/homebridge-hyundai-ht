@@ -9,7 +9,7 @@ import type {
 } from 'homebridge'
 import { LightAccessory } from './accessories/light.js'
 import { type Device, HT, type HTConfig } from './ht.js'
-import { None, type Option, Some } from './lib/rust.js'
+import { Err, None, type Option, Some } from './lib/rust.js'
 import { PLATFORM_NAME, PLUGIN_NAME } from './settings.js'
 
 interface HTAccessoryContext {
@@ -64,9 +64,13 @@ export class HyundaiHTPlatform implements DynamicPlatformPlugin {
       this.log.error('Cannot discover devices: The plugin is not configured properly.')
       return
     }
-    const devices = await this.ht.unwrap().getDevices()
+    const devices = await this.ht
+      .unwrap()
+      .getDevices()
+      .catch((e: Error) => Err<Device[], Error>(e))
     if (devices.isErr()) {
-      this.log.error(devices.unwrapErr().message)
+      this.log.error(`${devices.unwrapErr().message} Retrying in 60 seconds.`)
+      setTimeout(() => this.discoverDevices(), 60_000)
       return
     }
 
