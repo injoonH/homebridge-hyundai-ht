@@ -67,7 +67,7 @@ export class LightAccessory {
       const { data } = await res.json()
       return Ok(data)
     }
-    return Err(new Error(`Failed to fetch light detail: ${res.status} ${res.statusText}.`))
+    return Err(new Error(`Failed to fetch light detail: HTTP ${res.status}.`))
   }
 
   private async isLightTurnedOn(): Promise<Result<boolean, Error>> {
