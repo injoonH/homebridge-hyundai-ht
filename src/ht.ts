@@ -168,7 +168,7 @@ export class HT {
   private async getHouseholdDanji(): Promise<Result<Danji, Error>> {
     const res = await this.authClient.get<GetHouseholdResponse>('proxy/bearer/api/v1/user/danji/household')
     if (!res.ok) {
-      return Err(new Error(`Failed to fetch household information: ${res.status} ${res.statusText}.`))
+      return Err(new Error(`Failed to fetch household information: HTTP ${res.status}.`))
     }
     const { resultData } = await res.json()
     const danji = resultData.danjiList.find((it) => it.isApproved)
@@ -247,7 +247,7 @@ export class HT {
   async getDevices(): Promise<Result<Device[], Error>> {
     const res = await this.client.get<DiscoverDevicesResponse>('proxy/ctoc/devices')
     if (!res.ok) {
-      return Err(new Error(`Failed to fetch devices: ${res.status} ${res.statusText}.`))
+      return Err(new Error(`Failed to fetch devices: HTTP ${res.status}.`))
     }
     const { data } = await res.json()
     return Ok(
