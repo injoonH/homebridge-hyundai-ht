@@ -15,6 +15,9 @@ tsconfig.json
 # vscode
 .vscode
 
+# jetbrains
+.idea
+
 # nodemon
 nodemon.json
 
