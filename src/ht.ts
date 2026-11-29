@@ -71,6 +71,9 @@ interface LoginError {
 
 export class HT {
   private accessToken: Option<string>
+  private refreshing: Promise<Result<null, Error>> | undefined
+  // Used while refreshing: a retry hook there would wait on the refresh itself
+  private readonly authClient: KyInstance
   public client: KyInstance
 
   constructor(
@@ -79,7 +82,7 @@ export class HT {
   ) {
     this.accessToken = None()
 
-    this.client = ky.create({
+    this.authClient = ky.create({
       prefixUrl: 'https://www2.hthomeservice.com',
       hooks: {
         beforeRequest: [
@@ -87,19 +90,24 @@ export class HT {
             request.headers.set('Cookie', this.accessToken.unwrapOr(''))
           },
         ],
+      },
+      throwHttpErrors: false,
+    })
+
+    this.client = this.authClient.extend({
+      hooks: {
         afterResponse: [
           async (request, options, response) => {
             if (response.ok) {
               return response
             }
-            if (response.status === 401) {
+            if (response.status === 401 || (await this.isInvalidToken(response))) {
               return this.retryUnauthenticatedRequest(request, options, response)
             }
             return response
           },
         ],
       },
-      throwHttpErrors: false,
     })
   }
 
@@ -117,7 +125,7 @@ export class HT {
 
   private async getAccessToken(): Promise<Result<string, Error>> {
     this.logger.info('Logging in to get access token')
-    const res = await this.client.post('login', {
+    const res = await this.authClient.post('login', {
       json: {
         id: this.encryptCredential(this.config.id),
         password: this.encryptCredential(this.config.password),
@@ -151,14 +159,14 @@ export class HT {
   }
 
   private async getPermissionForDanji({ siteId, dong, ho }: HouseholdInfo): Promise<Result<null, Error>> {
-    const res = await this.client.post('getctoctoken', {
+    const res = await this.authClient.post('getctoctoken', {
       json: { siteId, dong, ho, clientId: 'HT-WEB' },
     })
     return res.ok ? Ok(null) : Err(new Error('Failed to update access token'))
   }
 
   private async getHouseholdDanji(): Promise<Result<Danji, Error>> {
-    const res = await this.client.get<GetHouseholdResponse>('proxy/bearer/api/v1/user/danji/household')
+    const res = await this.authClient.get<GetHouseholdResponse>('proxy/bearer/api/v1/user/danji/household')
     if (!res.ok) {
       return Err(new Error(`Failed to fetch household information: ${res.status} ${res.statusText}.`))
     }
@@ -192,18 +200,41 @@ export class HT {
     return Ok(null)
   }
 
+  // An expired ctoc token yields 500 with resultCode 704 instead of 401
+  private async isInvalidToken(response: KyResponse): Promise<boolean> {
+    if (response.status !== 500) {
+      return false
+    }
+    return response
+      .clone()
+      .json()
+      .then(
+        (body: { resultCode?: string }) => body.resultCode === '704',
+        () => false,
+      )
+  }
+
   private async retryUnauthenticatedRequest(
     request: KyRequest,
     options: NormalizedOptions,
     response: KyResponse,
   ): Promise<KyResponse> {
-    this.logger.info('Access token expired, refreshing...')
-    const refreshRes = await this.refreshAccessToken()
-    if (refreshRes.isErr()) {
-      this.logger.error(refreshRes.unwrapErr().message)
+    // Share one refresh between concurrent requests: parallel logins invalidate each other (#8).
+    // A request sent with an outdated token only needs a retry.
+    const sentWithCurrentToken = request.headers.get('Cookie') === this.accessToken.unwrapOr('')
+    if (!this.refreshing && sentWithCurrentToken) {
+      this.logger.info('Access token expired, refreshing...')
+      this.refreshing = this.refreshAccessToken()
+        .then((res) =>
+          res
+            .inspect(() => this.logger.info('Finished refreshing access token successfully'))
+            .inspectErr((e) => this.logger.error(e.message)),
+        )
+        .finally(() => (this.refreshing = undefined))
+    }
+    if (this.refreshing && (await this.refreshing).isErr()) {
       return response
     }
-    this.logger.info('Finished refreshing access token successfully')
     return ky(request, {
       ...options,
       headers: {
